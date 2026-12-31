@@ -10,8 +10,7 @@ const KEYS = {
 let state,
     mode = "menu",
     last = 0,
-    pending = 0,
-    engineClock = 0;
+    pending = 0;
 let best = 0;
 try {
     best = Number(localStorage.getItem("giggle-best")) || 0;
@@ -20,7 +19,7 @@ try {
 }
 
 function newState() {
-    const terrain = new Terrain(CONFIG.seed);
+    const terrain = new Terrain(1 + Math.floor(Math.random() * 2147483000));
     const vehicle = new Vehicle(terrain);
     return {
         terrain,
@@ -30,6 +29,8 @@ function newState() {
         dust: [],
         shake: 0,
         camera: { x: 0, y: 0 },
+        nextMilestone: 0,
+        heard: { air: 0, knock: 0 },
         fuel: 100,
         coins: 0,
         points: 0,
@@ -80,11 +81,9 @@ function reward({ flips, type, bigJump, perfect }) {
         const prefix = ["", "", "DOUBLE ", "TRIPLE "][flips] ?? `${flips}x `;
         state.points += flips * 100;
         toast(`${prefix}${type.toUpperCase()}! +${flips * 100}`);
-        if (flips === 1) SoundManager.play(type);
     } else if (bigJump) {
         state.points += 60;
         toast("AIR TIME! +60");
-        SoundManager.play("big_jump");
     }
 }
 
@@ -94,7 +93,6 @@ function crash() {
     state.vehicle.driver.crash(state.vehicle.body.vx < 0 ? -1 : 1);
     state.shake = 14;
     toast("BONK!");
-    SoundManager.play("crash");
     VoiceManager.playRandomVoice("crash");
 }
 
@@ -107,6 +105,8 @@ function end(reason) {
     } catch {
         /* storage blocked */
     }
+    SoundManager.engine(null);
+    SoundManager.play("game_over");
     $("title").textContent = reason;
     $("summary").textContent =
         `Distance: ${state.distance} m\nBest: ${best} m\nCoins: ${state.coins}\nStunt points: ${state.points}`;
@@ -117,14 +117,40 @@ function end(reason) {
 function start() {
     const isRestart = mode !== "menu";
     SoundManager.stop();
+    MilestonePopup.hide();
     state = newState();
     mode = "play";
     $("panel").hidden = true;
     $("toast").textContent = "";
     $("pause").textContent = "Pause";
     SoundManager.unlock();
-    SoundManager.play("start");
-    if (isRestart) VoiceManager.playRandomVoice("restart");
+    VoiceManager.playRandomVoice(isRestart ? "restart" : "start");
+}
+
+/** One sound per action: pedal press, take-off, touchdown and body knock. */
+function motionSounds(dt) {
+    const { vehicle, heard } = state;
+    if (input.gas && !heard.gas) SoundManager.play("acceleration");
+    if (input.brake && !heard.brake) SoundManager.play("braking");
+    heard.gas = input.gas;
+    heard.brake = input.brake;
+    heard.knock -= dt;
+    if (vehicle.touching && !heard.touching && heard.knock <= 0) {
+        SoundManager.play("collision");
+        heard.knock = 0.5;
+    }
+    heard.touching = vehicle.touching;
+    if (!vehicle.grounded) {
+        heard.air += dt;
+        if (heard.air > 0.15 && !heard.jumped) {
+            SoundManager.play("jump");
+            heard.jumped = true;
+        }
+    } else {
+        if (heard.jumped && !vehicle.frontHit) SoundManager.play("landing");
+        heard.air = 0;
+        heard.jumped = false;
+    }
 }
 
 function step(dt) {
@@ -141,18 +167,23 @@ function step(dt) {
     if (result) reward(result);
     if (vehicle.impact > 250) {
         state.shake = 7;
-        if (!state.dust.length) SoundManager.play("hard_land");
         for (const w of vehicle.wheels)
             state.dust.push({ x: w.x, y: w.y + 12, life: 1 });
     }
+    motionSounds(dt);
+    if (vehicle.frontHit) {
+        state.shake = 9;
+        SoundManager.play("front_wheel_impact");
+        navigator.vibrate?.(40);
+    }
     state.fuel = Math.max(0, state.fuel - CONFIG.fuelPerSecond * dt);
+    if (state.fuel === 0 && !state.emptyTime) SoundManager.play("fuel_empty");
     // Announce once per warning; refuelling re-arms it.
     if (state.fuel >= CONFIG.lowFuel) state.fuelWarned = false;
     else if (!state.fuelWarned)
         state.fuelWarned = VoiceManager.playRandomVoice("low_fuel");
     state.emptyTime = state.fuel === 0 ? state.emptyTime + dt : 0;
     if (state.emptyTime > 3) {
-        SoundManager.play("crash");
         end("Tank empty. Push it yourself!");
     }
 }
@@ -168,7 +199,7 @@ function frameUpdate(dt) {
         if (taken) {
             if (p.fuel) state.fuel = 100;
             else state.coins += 1;
-            SoundManager.coin();
+            SoundManager.play(p.fuel ? "fuel_refill" : "coin_collect");
             if (p.fuel) toast("Glug glug!");
         }
         return !taken && p.x > body.x - 900;
@@ -183,10 +214,17 @@ function frameUpdate(dt) {
         bottom = body.y - renderer.height * 0.2;
     camera.y = Math.min(bottom, Math.max(top, camera.y));
     state.distance = Math.max(state.distance, Math.floor((body.x - 120) / 40));
-    if ((engineClock += dt) > 0.08) {
-        engineClock = 0;
-        SoundManager.engine(Math.abs(body.vx));
-    }
+    SoundManager.engine(Math.abs(body.vx));
+}
+
+/** Pauses the run for the next milestone. The index guarantees once per run. */
+function celebrate() {
+    const milestone = CONFIG.milestones[state.nextMilestone];
+    if (mode !== "play" || !milestone || state.distance < milestone.distance)
+        return;
+    state.nextMilestone += 1;
+    mode = "milestone";
+    MilestonePopup.show(milestone);
 }
 
 function loop(now) {
@@ -199,6 +237,9 @@ function loop(now) {
             pending -= CONFIG.step;
         }
         frameUpdate(dt);
+        celebrate();
+    } else if (mode === "milestone" && MilestonePopup.update(dt)) {
+        mode = "play";
     }
     if (mode === "crash") {
         const { driver } = state.vehicle;
@@ -206,6 +247,9 @@ function loop(now) {
         state.shake *= Math.exp(-6 * dt);
         if (driver.crashTime > 1.6) end("Head met hill. Hill won.");
     }
+    if (mode !== "play") SoundManager.engine(null);
+    const audible = mode === "play" || mode === "crash";
+    SoundManager.music(audible ? "play" : mode === "over" ? "stop" : "pause");
     renderer.draw(state);
     $("distance").textContent = `${state.distance} m`;
     $("score").textContent = `${state.coins} coins | ${state.points} pts`;
@@ -223,13 +267,17 @@ function togglePause() {
 addEventListener("keydown", (e) => {
     if (KEYS[e.code]) {
         input[KEYS[e.code]] = true;
+        $(KEYS[e.code]).classList.add("down");
         e.preventDefault();
     }
     if (e.code === "KeyP") togglePause();
     if (e.code === "KeyR" && mode !== "menu" && mode !== "crash") start();
 });
 addEventListener("keyup", (e) => {
-    if (KEYS[e.code]) input[KEYS[e.code]] = false;
+    if (KEYS[e.code]) {
+        input[KEYS[e.code]] = false;
+        $(KEYS[e.code]).classList.remove("down");
+    }
 });
 addEventListener("blur", () => (input.gas = input.brake = false));
 for (const name of ["gas", "brake"]) {
@@ -255,9 +303,14 @@ $("mute").addEventListener(
     (e) =>
         (e.target.textContent = SoundManager.toggleMute() ? "Unmute" : "Mute"),
 );
-$("volume").addEventListener("input", (e) =>
-    SoundManager.setVolume(Number(e.target.value)),
-);
+for (const channel of ["effects", "music", "voice"]) {
+    $(`${channel}-volume`).addEventListener("input", (e) =>
+        SoundManager.setVolume(channel, Number(e.target.value)),
+    );
+}
+for (const id of ["start", "pause", "mute"]) {
+    $(id).addEventListener("click", () => SoundManager.play("button"));
+}
 addEventListener("resize", () => renderer.resize());
 
 renderer.resize();

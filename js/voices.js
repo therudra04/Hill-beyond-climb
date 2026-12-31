@@ -1,69 +1,18 @@
 /**
- * Random voice reactions. Recordings live in voices/<category>/<category>_NN.mp3.
- * To add a fifth voice, add a line to the category and drop in the matching file.
- * The text is spoken by the browser only while a category has no recordings.
+ * Random voice reactions from voices/<category>/<category>_NN.mp3.
+ * To add a recording, drop in the file and raise that category's count.
  */
 const VoiceManager = (() => {
+    // count = number of recordings in the category's folder.
     const VOICES = {
-        crash: {
-            priority: 3,
-            lines: [
-                "Aaaaah! My head!",
-                "Oh no, no, no!",
-                "Well, that was embarrassing.",
-                "Ten out of ten. For falling.",
-            ],
-        },
-        restart: {
-            priority: 2,
-            lines: [
-                "Let's go again!",
-                "Round two!",
-                "The comeback starts now!",
-                "This time, use the wheels.",
-            ],
-        },
-        backflip: {
-            priority: 1,
-            lines: [
-                "Let's go!",
-                "Backflip king!",
-                "Wait, did you mean that?",
-                "Achievement unlocked: upside down!",
-            ],
-        },
-        frontflip: {
-            priority: 1,
-            lines: [
-                "Face first, and fine!",
-                "Frontflip fantastic!",
-                "What a somersault!",
-                "Grandma would be proud!",
-            ],
-        },
-        high_jump: {
-            priority: 1,
-            lines: [
-                "I can see my house!",
-                "Wheeeeee!",
-                "Cleared for takeoff!",
-                "Birds, move aside!",
-            ],
-        },
-        perfect_landing: {
-            priority: 1,
-            lines: ["Perfect!", "Nailed it!", "Butter smooth!", "Chef's kiss!"],
-        },
-        low_fuel: {
-            priority: 1,
-            cooldown: 10,
-            lines: [
-                "Need some fuel!",
-                "We are running on fumes!",
-                "Feed me petrol!",
-                "Please do not make me push.",
-            ],
-        },
+        crash: { priority: 3, count: 4 },
+        restart: { priority: 2, count: 4 },
+        start: { priority: 2, count: 4 },
+        backflip: { priority: 1, count: 4 },
+        frontflip: { priority: 1, count: 4 },
+        high_jump: { priority: 1, count: 4 },
+        perfect_landing: { priority: 1, count: 4 },
+        low_fuel: { priority: 1, count: 4, cooldown: 10 },
     };
     const clips = {},
         lastPick = {},
@@ -74,9 +23,9 @@ const VoiceManager = (() => {
 
     for (const [name, voice] of Object.entries(VOICES)) {
         clips[name] = [];
-        voice.lines.forEach((_, i) => {
+        for (let i = 1; i <= voice.count; i++) {
             const audio = new Audio(
-                `voices/${name}/${name}_${String(i + 1).padStart(2, "0")}.mp3`,
+                `${CONFIG.audioFolder}/${name}/${name}_${String(i).padStart(2, "0")}.mp3`,
             );
             // Missing files never fire this event, so they are simply never picked.
             audio.addEventListener(
@@ -84,7 +33,7 @@ const VoiceManager = (() => {
                 () => clips[name].push(audio),
                 { once: true },
             );
-        });
+        }
     }
 
     /** Random index that differs from the previous one whenever there is a choice. */
@@ -99,7 +48,6 @@ const VoiceManager = (() => {
 
     function stop() {
         current?.audio?.pause();
-        window.speechSynthesis?.cancel();
         current = null;
     }
 
@@ -123,27 +71,19 @@ const VoiceManager = (() => {
             current.priority >= voice.priority
         )
             return false;
+        const recorded = clips[name];
+        if (!recorded.length) return false;
         stop();
         lastTime[name] = now;
         const token = (current = {
             priority: voice.priority,
             expires: now + 4,
         });
-        const recorded = clips[name];
-        if (recorded.length) {
-            token.audio = recorded[pickIndex(name, recorded.length)];
-            token.audio.currentTime = 0;
-            token.audio.volume = volume;
-            token.audio.onended = () => release(token);
-            token.audio.play().catch(() => release(token));
-        } else if (window.speechSynthesis) {
-            const speech = new SpeechSynthesisUtterance(
-                voice.lines[pickIndex(name, voice.lines.length)],
-            );
-            Object.assign(speech, { pitch: 1.6, rate: 1.15, volume });
-            speech.onend = speech.onerror = () => release(token);
-            speechSynthesis.speak(speech);
-        }
+        token.audio = recorded[pickIndex(name, recorded.length)];
+        token.audio.currentTime = 0;
+        token.audio.volume = volume;
+        token.audio.onended = () => release(token);
+        token.audio.play().catch(() => release(token));
         return true;
     }
 

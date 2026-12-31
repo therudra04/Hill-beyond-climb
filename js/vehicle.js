@@ -19,6 +19,9 @@ class Vehicle {
         }));
         this.touching = false;
         this.pitch = 0;
+        this.frontHit = 0;
+        this.frontClear = 0;
+        this.hitCooldown = 0;
         this.driver = new Driver();
         this.crashed = false;
         this.impact = 0;
@@ -53,6 +56,8 @@ class Vehicle {
             torque = 0;
         const airborne = !this.grounded;
         this.landing = 0;
+        this.frontHit = 0;
+        this.hitCooldown -= dt;
         const gravity = C.gravity * (airborne ? C.airGravity : 1); // extra hang time for stunts
         // Tilt relative to the ground: positive is nose down, so hills do not count as wheelies.
         const lean = b.angle - Math.atan(this.terrain.slope(b.x));
@@ -117,6 +122,11 @@ class Vehicle {
                 w.rollSpeed = input.gas ? 30 : -10;
             }
 
+            // Time the front wheel has been off the ground, so rolling contact never counts.
+            const wasClear =
+                w.end === "front" && this.frontClear >= C.impactClearTime;
+            if (w.end === "front")
+                this.frontClear = depth > 0 ? 0 : this.frontClear + dt;
             w.vx += (wx / C.wheelMass) * dt;
             w.vy += (wy / C.wheelMass) * dt;
             if (depth > 0) {
@@ -124,6 +134,15 @@ class Vehicle {
                 w.y += hit.ny * depth;
                 const into = w.vx * hit.nx + w.vy * hit.ny;
                 if (into < 0) {
+                    if (
+                        wasClear &&
+                        -into > C.impactSpeed &&
+                        this.hitCooldown <= 0
+                    ) {
+                        this.frontHit = -into;
+                        this.hitCooldown = C.impactCooldown;
+                        b.spin -= Math.min(600, -into) * C.impactKick; // the nose bounces up
+                    }
                     this.impact = Math.max(this.impact, -into);
                     this.landing = Math.max(this.landing, -into);
                     w.vx -= into * hit.nx;

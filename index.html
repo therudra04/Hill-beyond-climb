@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Giggle Hills</title>
 <link rel="stylesheet" href="style.css">
+<script>
+  // Shows a missing or broken game file on screen, instead of a Start button that does nothing.
+  addEventListener("error", (event) => {
+    const source = event.target.src || event.filename || "";
+    const box = document.getElementById("summary");
+    if (box && source.endsWith(".js")) {
+      box.textContent = `Problem in ${source.split("/").pop()}: ${event.message || "file is missing"}`;
+    }
+  }, true);
+</script>
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -16,11 +26,31 @@
 <nav>
   <button id="pause">Pause</button>
   <button id="mute">Mute</button>
-  <input id="volume" type="range" min="0" max="1" step="0.05" value="0.7" aria-label="Volume">
+  <label>FX <input id="effects-volume" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+  <label>Music <input id="music-volume" type="range" min="0" max="1" step="0.05" value="0.4"></label>
+  <label>Voice <input id="voice-volume" type="range" min="0" max="1" step="0.05" value="0.7"></label>
 </nav>
 <div id="toast" aria-live="polite"></div>
-<button class="pedal" id="brake">BRAKE</button>
-<button class="pedal" id="gas">GAS</button>
+<button class="pedal" id="brake">
+  <span class="plate">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M4 5a10 10 0 0 0 0 14M20 5a10 10 0 0 1 0 14M12 9v4M12 15.5v.5"/></svg>
+    <b>BRAKE</b>
+  </span>
+</button>
+<button class="pedal" id="gas">
+  <span class="plate">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11l6-6 6 6M6 18l6-6 6 6"/></svg>
+    <b>GAS</b>
+  </span>
+</button>
+<section id="milestone" role="status" hidden>
+  <div class="confetti" aria-hidden="true"></div>
+  <div class="card">
+    <span class="icon"></span>
+    <strong class="metres"></strong>
+    <p class="message"></p>
+  </div>
+</section>
 <section id="panel">
   <h1 id="title">Giggle Hills</h1>
   <p id="summary">Right / D is gas, Left / A is brake. In the air they tilt the jeep. P pauses, R restarts.</p>
@@ -33,6 +63,7 @@
 <script src="js/driver.js"></script>
 <script src="js/vehicle.js"></script>
 <script src="js/render.js"></script>
+<script src="js/milestones.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>
